@@ -1,5 +1,5 @@
 function ProductCard ({product, onSelect}){
-    const price = product.variants[0].price; 
+    const price = product.variants?.[0]?.price; 
 
     const icons = {
         mouse: "🖱️",
@@ -18,7 +18,7 @@ function ProductCard ({product, onSelect}){
                 <h3>{product.name}</h3>
 
                 <p className="product-price">
-                    {price} zł
+                    {price != null ? `${price} zł` : 'Cena niedostępna'}
                 </p>
 
                 <button

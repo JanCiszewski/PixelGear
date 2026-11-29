@@ -3,7 +3,18 @@ export const products = [
       _id: "1",
       name: "Logitech G Pro X",
       category: "mouse",
-      variants: [{ price: 499 }]
+      variants: [
+        {
+          _id: "1-black",
+          color: "Czarny",
+          price: 499,
+        },
+        {
+          _id: "1-white",
+          color: "Biały",
+          price: 529,
+        },
+      ],
     },
     {
       _id: "2",

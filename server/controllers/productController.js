@@ -3,24 +3,49 @@ const Variant = require("../models/Variants");
 const mongoose = require("mongoose");
 
 const getProducts = async (req, res) => {
-
     try {
         let message;
+
+        if(req.query.page !== undefined) {
+            if(typeof req.query.page !== "string" || !/^[0-9]+$/.test(req.query.page)) {
+                return res.status(400).json({
+                    message: "Nieprawidłowy numer strony"
+                })
+            }
+        }
+
+        if(req.query.limit !== undefined) {
+            if(typeof req.query.limit !== "string" || !/^[0-9]+$/.test(req.query.limit)) {
+                return res.status(400).json({
+                    message: "Nieprawidłowy limit produktów"
+                })
+            }
+        }
+
         const page = Number(req.query.page ?? 1);
         const limit = Number(req.query.limit ?? 12);
-        const filter = req.query.category ? {category: req.query.category} : {};
 
-        if(!Number.isInteger(page) || page <= 0 ) {
+        if(!Number.isSafeInteger(page) || page <= 0) {
             return res.status(400).json({
-                message: "Nieprawidłowy numer strony"
-            })
+                    message: "Nieprawidłowy numer strony"
+                    })
         }
 
-        if(!Number.isInteger(limit) || limit <= 0 || limit > 50) {
+        if(!Number.isSafeInteger(limit) || limit <= 0 || limit > 50) {
             return res.status(400).json({
-                message: "Nieprawidłowy limit produktów"
-            })
+                    message: "Nieprawidłowy limit produktów"
+                    })
         }
+
+        if(req.query.category !== undefined) {
+            if(typeof req.query.category !== "string" || !Product.schema.path("category").enumValues.includes(req.query.category)){
+                return res.status(400).json({
+                    message: "Wskazano niepoprawy filtr"
+                })
+            }
+        }
+
+        const filter = req.query.category !== undefined ? {category: req.query.category} : {};
         
         const skip = limit * (page - 1);
         const totalProducts = await Product.countDocuments(filter);
@@ -53,6 +78,12 @@ const getProducts = async (req, res) => {
         })
 
     } catch(error) {
+         if(error.name === "ValidationError" || error.name === "CastError") {
+            return res.status(400).json({
+            message: "Błąd walidacji"
+        })
+        }
+
         return res.status(500).json({
             message: "Wystąpił błąd, spróbuj jeszcze raz później"
         })
@@ -62,14 +93,21 @@ const getProducts = async (req, res) => {
 const createProduct = async (req, res) => {
     let session; 
     try {
-        session = await mongoose.startSession();
+        
         const {name, description, category, brand, variants} = req.body;
+
+        if(!name || typeof name !== "string" || name.trim().length === 0) {
+            return res.status(400).json({
+                message: "Nie podano nazwy produktu"
+            })
+        }
+
         const existingProduct = await Product.findOne({name});
 
-        if(!Array.isArray(variants) || variants.length === 0) {
+        if(!Array.isArray(variants) || variants.length === 0 || variants.some( variant => variant === null || typeof variant !== "object" || Array.isArray(variant))) {
             return res.status(400).json({
-            message: "Nie podano wariantu"
-        })
+                message: "Nie podano wariantów lub przekazano nieprawidłowe dane wariantów"
+            })
         }
 
         if(existingProduct) {
@@ -79,7 +117,9 @@ const createProduct = async (req, res) => {
         }
 
         const nameArray = name.toLowerCase().split(" ");
-            const slug = nameArray.join("-");
+        const slug = nameArray.join("-");
+
+        session = await mongoose.startSession();
 
             const product = new Product({
                 name,
@@ -110,6 +150,18 @@ const createProduct = async (req, res) => {
 
 
     } catch (error) {
+         if(error.name === "ValidationError" || error.name === "CastError") {
+            return res.status(400).json({
+            message: "Błąd walidacji"
+        })
+        }
+
+        if(error.code === 11000) {
+            return res.status(409).json({
+                message: "Nie można utworzyć produktu, taki produkt już istnieje"
+            })
+        }
+
         return res.status(500).json({
             message: "Wystąpił błąd, spróbuj jeszcze raz później"
         })
@@ -140,6 +192,12 @@ const findProductBySlug = async (req, res) => {
             message: "Znaleziono produkt"
         })
     } catch(error) {
+         if(error.name === "ValidationError" || error.name === "CastError") {
+            return res.status(400).json({
+            message: "Błąd walidacji"
+        })
+        }
+
         return res.status(500).json({
             message: "Wystąpił błąd, spróbuj jeszcze raz później"
         })
@@ -165,6 +223,12 @@ const searchProducts = async (req, res) => {
         })
 
     }catch(error) {
+         if(error.name === "ValidationError" || error.name === "CastError") {
+            return res.status(400).json({
+            message: "Błąd walidacji"
+        })
+        }
+
         return res.status(500).json({
             message: "Wystąpił błąd, spróbuj jeszcze raz później"
         })
@@ -219,7 +283,7 @@ const updateProduct = async (req, res) => {
             }
             if (Array.isArray(updateVariants) && updateVariants.length > 0) {
                 for (const variant of updateVariants) {
-                    const {id, ...variantData} = variant;
+                    const {id, product, ...variantData} = variant;
                     const updatedVariant = await Variant.findOneAndUpdate({_id: id, product: productId}, {$set: variantData}, {session, runValidators: true, returnDocument: "after"})
                     if(!updatedVariant) {
                         const error = new Error("Nie znaleziono wariantów");
@@ -280,7 +344,7 @@ const deleteProduct = async (req, res) => {
         }
 
         await session.withTransaction( async (session) => {
-            const existingProduct = await Product.findById(productId);
+            const existingProduct = await Product.findById(productId).session(session);
             if(!existingProduct) {
                 const error = new Error("Nie znaleziono produktu");
                 error.code = "PRODUCT_NOT_FOUND";
@@ -318,8 +382,6 @@ const deleteProduct = async (req, res) => {
             await session.endSession();
         }
     }
-    
-
 }
 
 module.exports = {

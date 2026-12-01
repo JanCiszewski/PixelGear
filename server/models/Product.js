@@ -4,7 +4,7 @@ const {Schema} = mongoose;
 const ProductSchema = new Schema({
     name: {type: String, required: true, trim: true},
     description: {type: String, required: true, trim: true},
-    slug: {type: String, trim: true, unique: true},
+    slug: {type: String, trim: true, unique: true, required: true},
     category: {type: String, enum: ["mouse", "headphones", "keyboard", "monitor"], required: true},
     brand: {type: String, required: true, trim: true},
 });

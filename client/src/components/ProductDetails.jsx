@@ -1,40 +1,78 @@
-function ProductDetails ({product, onBack}) {
-    const variant = product.variants?.[0];
+import { useState } from "react";
 
-    const icons = {
-        mouse: "🖱️",
-        keyboard: "⌨️",
-        headphones: "🎧",
-        monitor: "🖥️"
-    };
+function ProductDetails({ product, onBack, onAddToCart }) {
+  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
 
-    return (
-        <section className = "product-details">
-            <button onClick={onBack}>
-                ← wróć do produktów
-            </button>
+  const variants = product.variants ?? [];
+  const variant = variants[selectedVariantIndex];
 
-            <div className="details-layout">
-                <div className="details-image">
-                    {icons[product.category]}
-                </div>
+  const icons = {
+    mouse: "🖱️",
+    keyboard: "⌨️",
+    headphones: "🎧",
+    monitor: "🖥️",
+  };
 
-                <div className="details-info">
-                    <h1>{product.name}</h1>
+  return (
+    <section className="product-details">
+      <button onClick={onBack}>← wróć do produktów</button>
 
-                <p>
-                    {product.description || "Opis produktu"}
-                </p>
+      <div className="details-layout">
+        <div className="details-image">{icons[product.category]}</div>
 
-                <h2>{variant?.price} zł</h2>
+        <div className="details-info">
+          <h1>{product.name}</h1>
 
-                <p>
-                    Kategoria: {product.category}
-                </p>
-                </div>
+          <p>{product.description || "Opis produktu"}</p>
+
+          <h2>
+            {variant?.price != null
+              ? `${variant.price} zł`
+              : "Cena niedostępna"}
+          </h2>
+
+          {variants.length > 1 && (
+            <div className="product-variants">
+              <p>Wybierz wariant:</p>
+
+              <div className="variant-buttons">
+                {variants.map((item, index) => (
+                  <button
+                    key={item._id ?? index}
+                    type="button"
+                    className={
+                      selectedVariantIndex === index
+                        ? "variant-button active"
+                        : "variant-button"
+                    }
+                    onClick={() => setSelectedVariantIndex(index)}
+                  >
+                    {item.color || `Wariant ${index + 1}`}
+                  </button>
+                ))}
+              </div>
             </div>
-        </section>
-    );
+          )}
+
+          <button
+            type="button"
+            className="add-to-cart-button"
+            disabled={
+              !variant ||
+              variant.price == null ||
+              !Number.isFinite(Number(variant.price)) ||
+              Number(variant.price) < 0
+            }
+            onClick={() => onAddToCart(product, variant)}
+          >
+            🛒 Dodaj do koszyka
+          </button>
+
+          <p>Kategoria: {product.category}</p>
+        </div>
+      </div>
+    </section>
+  );
 }
 
-export default ProductDetails; 
+export default ProductDetails;

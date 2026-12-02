@@ -42,7 +42,7 @@ main {
 }
 
 @media (max-width: 600px) {
-  .header{
+  .header {
     flex-direction: column;
     gap: 20px;
     padding: 20px;
@@ -345,7 +345,9 @@ main {
   font-weight: 600;
   cursor: pointer;
 
-  transition: background-color 0.2s, transform 0.2s;
+  transition:
+    background-color 0.2s,
+    transform 0.2s;
 }
 
 .product-open:hover {

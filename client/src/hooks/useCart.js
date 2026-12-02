@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from "react";
 
-const CART_STORAGE_KEY = 'pixelgear-cart';
+const CART_STORAGE_KEY = "pixelgear-cart";
 
 function getInitialCart() {
   try {
@@ -12,8 +12,39 @@ function getInitialCart() {
 
     const parsedCart = JSON.parse(savedCart);
 
-    return Array.isArray(parsedCart) ? parsedCart : [];
-  } catch {
+    if (!Array.isArray(parsedCart)) {
+      return [];
+    }
+
+    return parsedCart
+      .filter((item) => {
+        return (
+          item !== null &&
+          typeof item === "object" &&
+          typeof item.cartItemId === "string" &&
+          typeof item.productId === "string" &&
+          typeof item.variantId === "string" &&
+          typeof item.name === "string" &&
+          Number.isFinite(item.price) &&
+          item.price >= 0 &&
+          Number.isInteger(item.quantity) &&
+          item.quantity > 0
+        );
+      })
+      .map((item) => {
+        const stock =
+          Number.isInteger(item.stock) && item.stock >= 0 ? item.stock : null;
+
+        return {
+          ...item,
+          stock,
+          quantity:
+            stock === null ? item.quantity : Math.min(item.quantity, stock),
+        };
+      })
+      .filter((item) => item.quantity > 0);
+  } catch (error) {
+    console.error("Nie udało się odczytać koszyka:", error);
     return [];
   }
 }
@@ -21,36 +52,61 @@ function getInitialCart() {
 export function useCart() {
   const [cartItems, setCartItems] = useState(getInitialCart);
 
-  function updateCart(updater) {
-    setCartItems((previousItems) => {
-      const updatedItems = updater(previousItems);
-
-      localStorage.setItem(
-        CART_STORAGE_KEY,
-        JSON.stringify(updatedItems)
-      );
-
-      return updatedItems;
-    });
-  }
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartItems));
+    } catch (error) {
+      console.error("Nie udało się zapisać koszyka:", error);
+    }
+  }, [cartItems]);
 
   function addToCart(product, variant) {
-    const variantId = variant?._id ?? 'default';
-    const productId = product._id;
+    if (!product?._id || !variant) {
+      return;
+    }
 
+    const price = Number(variant.price);
+
+    if (!Number.isFinite(price) || price < 0) {
+      return;
+    }
+
+    const stock =
+      Number.isInteger(variant.stock) && variant.stock >= 0
+        ? variant.stock
+        : null;
+
+    if (stock === 0) {
+      return;
+    }
+
+    const productId = String(product._id);
+    const variantId = String(variant._id ?? "default");
     const cartItemId = `${productId}-${variantId}`;
 
-    updateCart((previousItems) => {
+    setCartItems((previousItems) => {
       const existingItem = previousItems.find(
-        (item) => item.cartItemId === cartItemId
+        (item) => item.cartItemId === cartItemId,
       );
 
       if (existingItem) {
-        return previousItems.map((item) =>
-          item.cartItemId === cartItemId
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        );
+        const maxQuantity = stock ?? existingItem.stock;
+
+        return previousItems.map((item) => {
+          if (item.cartItemId !== cartItemId) {
+            return item;
+          }
+
+          return {
+            ...item,
+            price,
+            stock: maxQuantity,
+            quantity:
+              maxQuantity === null
+                ? item.quantity + 1
+                : Math.min(item.quantity + 1, maxQuantity),
+          };
+        });
       }
 
       return [
@@ -60,8 +116,9 @@ export function useCart() {
           productId,
           variantId,
           name: product.name,
-          price: Number(variant?.price ?? 0),
-          color: variant?.color ?? null,
+          price,
+          color: variant.color ?? null,
+          stock,
           quantity: 1,
         },
       ];
@@ -69,36 +126,42 @@ export function useCart() {
   }
 
   function removeFromCart(cartItemId) {
-    updateCart((previousItems) =>
-      previousItems.filter(
-        (item) => item.cartItemId !== cartItemId
-      )
+    setCartItems((previousItems) =>
+      previousItems.filter((item) => item.cartItemId !== cartItemId),
     );
   }
 
   function changeQuantity(cartItemId, quantity) {
-    if (quantity < 1) {
-      removeFromCart(cartItemId);
+    if (!Number.isInteger(quantity)) {
       return;
     }
 
-    updateCart((previousItems) =>
-      previousItems.map((item) =>
-        item.cartItemId === cartItemId
-          ? { ...item, quantity }
-          : item
-      )
-    );
+    setCartItems((previousItems) => {
+      if (quantity < 1) {
+        return previousItems.filter((item) => item.cartItemId !== cartItemId);
+      }
+
+      return previousItems
+        .map((item) => {
+          if (item.cartItemId !== cartItemId) {
+            return item;
+          }
+
+          return {
+            ...item,
+            quantity:
+              item.stock === null ? quantity : Math.min(quantity, item.stock),
+          };
+        })
+        .filter((item) => item.quantity > 0);
+    });
   }
 
-  const cartCount = cartItems.reduce(
-    (total, item) => total + item.quantity,
-    0
-  );
+  const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0);
 
   const cartTotal = cartItems.reduce(
     (total, item) => total + item.price * item.quantity,
-    0
+    0,
   );
 
   return {

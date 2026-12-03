@@ -1,37 +1,32 @@
 import "./App.css";
+import { useState } from "react";
 import ProductCard from "./components/ProductCard";
-import { useEffect, useState } from "react";
 import ProductDetails from "./components/ProductDetails";
-import { useCart } from "./hooks/useCart";
 import Cart from "./components/Cart";
-import {
-  getProducts,
-  getProductBySlug,
-  searchProducts,
-} from "./services/productsApi";
-import { normalizeProduct } from "./services/productAdapter";
+import AdminPanel from "./components/AdminPanel";
+import { useCart } from "./hooks/useCart";
+import { useDemoCatalog } from "./hooks/useDemoCatalog";
 
-async function loadProductsWithVariants(products) {
-  return Promise.all(
-    products.map(async (product) => {
-      if (!product.slug) {
-        return normalizeProduct(product, product.variants);
-      }
-
-      try {
-        const details = await getProductBySlug(product.slug);
-
-        return normalizeProduct(details.product ?? product, details.variants);
-      } catch (error) {
-        console.error("Błąd pobierania wariantów:", product.name, error);
-
-        return normalizeProduct(product, product.variants);
-      }
-    }),
-  );
-}
+const PRODUCTS_PER_PAGE = 12;
 
 function App() {
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const {
+    products,
+    saveProduct,
+    deleteProduct,
+    resetChanges,
+    hasLocalChanges,
+    isLoading,
+    error: apiError,
+  } = useDemoCatalog();
+
   const {
     cartItems,
     cartCount,
@@ -39,24 +34,24 @@ function App() {
     addToCart,
     removeFromCart,
     changeQuantity,
-  } = useCart();
+  } = useCart(!isLoading && !apiError ? products : null);
 
-  const [selectedCategory, setSelectedCategory] = useState("all");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  const [apiProducts, setApiProducts] = useState([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [isLoading, setIsLoading] = useState(true);
-  const [apiError, setApiError] = useState(null);
-  const [searchResults, setSearchResults] = useState(null);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchError, setSearchError] = useState(null);
+  function handleSaveProduct(product) {
+    saveProduct(product);
+    setCurrentPage(1);
+    setSelectedCategory("all");
+    setSearchTerm("");
+  }
+
+  function handleDeleteProduct(id) {
+    deleteProduct(id);
+    setCurrentPage(1);
+  }
 
   function navigateToSection(sectionId) {
     setSelectedProduct(null);
     setIsCartOpen(false);
+    setIsAdminOpen(false);
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -81,130 +76,37 @@ function App() {
     setCurrentPage(1);
   }
 
-  async function openProduct(product) {
+  function openProduct(product) {
     setSelectedProduct(product);
     window.scrollTo(0, 0);
-
-    if (!product.slug) {
-      return;
-    }
-
-    try {
-      const data = await getProductBySlug(product.slug);
-
-      setSelectedProduct({
-        ...data.product,
-        variants: Array.isArray(data.variants) ? data.variants : [],
-      });
-    } catch (error) {
-      console.error("Nie udało się pobrać szczegółów produktu:", error);
-    }
   }
 
-  useEffect(() => {
-    let isActive = true;
+  const query = searchTerm.trim().toLocaleLowerCase("pl");
 
-    async function loadProducts() {
-      try {
-        if (isActive) {
-          setIsLoading(true);
-          setApiError(null);
-          setApiProducts([]);
-        }
+  const filteredProducts = products.filter((product) => {
+    const categoryMatches =
+      selectedCategory === "all" || product.category === selectedCategory;
 
-        const data = await getProducts(currentPage, selectedCategory);
+    const searchMatches =
+      !query ||
+      `${product.name ?? ""} ${product.brand ?? ""}`
+        .toLocaleLowerCase("pl")
+        .includes(query);
 
-        const productsFromApi = Array.isArray(data.products)
-          ? data.products
-          : [];
-
-        const normalizedProducts =
-          await loadProductsWithVariants(productsFromApi);
-
-        if (isActive) {
-          setApiProducts(normalizedProducts);
-          setTotalPages(Math.max(1, Number(data.totalPages) || 1));
-          setApiError(null);
-        }
-      } catch (error) {
-        if (isActive) {
-          setApiError(error.message);
-        }
-      } finally {
-        if (isActive) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    loadProducts();
-
-    return () => {
-      isActive = false;
-    };
-  }, [currentPage, selectedCategory]);
-
-  useEffect(() => {
-    const query = searchTerm.trim();
-
-    if (!query) {
-      return;
-    }
-
-    let isActive = true;
-
-    async function loadSearchResults() {
-      setSearchLoading(true);
-      setSearchError(null);
-
-      try {
-        const data = await searchProducts(query);
-
-        const foundProducts = Array.isArray(data.products) ? data.products : [];
-
-        const normalizedResults = await loadProductsWithVariants(foundProducts);
-
-        if (isActive) {
-          setSearchResults({
-            query,
-            products: normalizedResults,
-          });
-
-          setSearchError(null);
-        }
-      } catch (error) {
-        if (isActive) {
-          setSearchResults(null);
-          setSearchError(error.message);
-        }
-      } finally {
-        if (isActive) {
-          setSearchLoading(false);
-        }
-      }
-    }
-
-    const timeoutId = setTimeout(() => {
-      loadSearchResults();
-    }, 350);
-
-    return () => {
-      isActive = false;
-      clearTimeout(timeoutId);
-    };
-  }, [searchTerm]);
-
-  const isSearching = searchTerm.trim().length > 0;
-
-  const availableProducts = isSearching
-    ? searchResults?.query === searchTerm.trim()
-      ? searchResults.products
-      : []
-    : apiProducts;
-
-  const filteredProducts = availableProducts.filter((product) => {
-    return selectedCategory === "all" || product.category === selectedCategory;
+    return categoryMatches && searchMatches;
   });
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE),
+  );
+
+  const shownPage = Math.min(currentPage, totalPages);
+
+  const visibleProducts = filteredProducts.slice(
+    (shownPage - 1) * PRODUCTS_PER_PAGE,
+    shownPage * PRODUCTS_PER_PAGE,
+  );
 
   return (
     <div className="app">
@@ -242,6 +144,8 @@ function App() {
             type="button"
             className="cart-header-button"
             onClick={() => {
+              setIsAdminOpen(false);
+              setSelectedProduct(null);
               setIsCartOpen(true);
               window.scrollTo(0, 0);
             }}
@@ -252,7 +156,16 @@ function App() {
       </header>
 
       <main>
-        {isCartOpen ? (
+        {isAdminOpen ? (
+          <AdminPanel
+            onBack={() => setIsAdminOpen(false)}
+            products={products}
+            onSaveProduct={handleSaveProduct}
+            onDeleteProduct={handleDeleteProduct}
+            onResetChanges={resetChanges}
+            hasLocalChanges={hasLocalChanges}
+          />
+        ) : isCartOpen ? (
           <Cart
             items={cartItems}
             total={cartTotal}
@@ -288,27 +201,23 @@ function App() {
                 </a>
               </div>
             </section>
+
             <section id="produkty" className="products-section">
               <h2>Nasze produkty</h2>
-              {isSearching && searchLoading && (
-                <p role="status">Wyszukiwanie produktów...</p>
-              )}
 
-              {isSearching && searchError && (
-                <p role="alert" className="api-error">
-                  Nie udało się wyszukać produktów. Sprawdź połączenie z
-                  serwerem.
-                </p>
-              )}
-
-              {isLoading && (
-                <p role="status">Sprawdzanie połączenia z API...</p>
-              )}
+              {isLoading && <p role="status">Pobieranie produktów z API...</p>}
 
               {apiError && (
                 <p role="alert" className="api-error">
-                  Nie udało się pobrać produktów. Sprawdź połączenie z serwerem
-                  i spróbuj ponownie później.
+                  Nie udało się pobrać katalogu z API: {apiError}. Lokalne
+                  produkty demonstracyjne pozostają dostępne.
+                </p>
+              )}
+
+              {hasLocalChanges && (
+                <p role="status" className="catalog-demo-notice">
+                  Katalog demonstracyjny: zmiany z panelu administratora są
+                  widoczne tylko w tej przeglądarce, nie w bazie MongoDB.
                 </p>
               )}
 
@@ -318,47 +227,57 @@ function App() {
                 className="product-search"
                 placeholder="Szukaj produktu..."
                 value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
+                onChange={(event) => {
+                  setSearchTerm(event.target.value);
+                  setCurrentPage(1);
+                }}
               />
 
               <div id="kategorie" className="category-filters">
-                <button onClick={() => handleCategoryChange("all")}>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange("all")}
+                >
                   Wszystkie
                 </button>
 
-                <button onClick={() => handleCategoryChange("mouse")}>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange("mouse")}
+                >
                   Myszki
                 </button>
 
-                <button onClick={() => handleCategoryChange("keyboard")}>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange("keyboard")}
+                >
                   Klawiatury
                 </button>
 
-                <button onClick={() => handleCategoryChange("headphones")}>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange("headphones")}
+                >
                   Słuchawki
                 </button>
 
-                <button onClick={() => handleCategoryChange("monitor")}>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange("monitor")}
+                >
                   Monitory
                 </button>
               </div>
 
-              {!isLoading &&
-                !(
-                  isSearching &&
-                  (searchLoading ||
-                    searchError ||
-                    searchResults?.query !== searchTerm.trim())
-                ) &&
-                !apiError &&
-                filteredProducts.length === 0 && (
-                  <p role="status" className="empty-products">
-                    Nie znaleziono produktów spełniających wybrane kryteria.
-                  </p>
-                )}
+              {!isLoading && filteredProducts.length === 0 && (
+                <p role="status" className="empty-products">
+                  Nie znaleziono produktów spełniających wybrane kryteria.
+                </p>
+              )}
 
               <div className="product-grid">
-                {filteredProducts.map((product) => (
+                {visibleProducts.map((product) => (
                   <ProductCard
                     key={product._id}
                     product={product}
@@ -367,36 +286,50 @@ function App() {
                 ))}
               </div>
 
-              {!searchTerm.trim() &&
-                !isLoading &&
-                !apiError &&
-                totalPages > 1 && (
-                  <div className="pagination">
-                    <button
-                      type="button"
-                      disabled={isLoading || currentPage === 1}
-                      onClick={() => setCurrentPage((page) => page - 1)}
-                    >
-                      ← Poprzednia
-                    </button>
+              {!isLoading && totalPages > 1 && (
+                <div className="pagination">
+                  <button
+                    type="button"
+                    disabled={shownPage === 1}
+                    onClick={() => setCurrentPage(shownPage - 1)}
+                  >
+                    ← Poprzednia
+                  </button>
 
-                    <span>
-                      Strona {currentPage} z {totalPages}
-                    </span>
+                  <span>
+                    Strona {shownPage} z {totalPages}
+                  </span>
 
-                    <button
-                      type="button"
-                      disabled={isLoading || currentPage >= totalPages}
-                      onClick={() => setCurrentPage((page) => page + 1)}
-                    >
-                      Następna →
-                    </button>
-                  </div>
-                )}
+                  <button
+                    type="button"
+                    disabled={shownPage >= totalPages}
+                    onClick={() => setCurrentPage(shownPage + 1)}
+                  >
+                    Następna →
+                  </button>
+                </div>
+              )}
             </section>
           </>
         )}
       </main>
+
+      <footer className="site-footer">
+        <span>© PixelGear — projekt demonstracyjny</span>
+
+        <button
+          type="button"
+          className="admin-footer-link"
+          onClick={() => {
+            setIsCartOpen(false);
+            setSelectedProduct(null);
+            setIsAdminOpen(true);
+            window.scrollTo(0, 0);
+          }}
+        >
+          Panel administratora
+        </button>
+      </footer>
     </div>
   );
 }

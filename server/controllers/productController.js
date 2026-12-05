@@ -151,6 +151,7 @@ const createProduct = async (req, res) => {
 
     } catch (error) {
          if(error.name === "ValidationError" || error.name === "CastError") {
+            console.error(error)
             return res.status(400).json({
             message: "Błąd walidacji"
         })

@@ -52,7 +52,6 @@ async function loadCompleteCatalog() {
   );
 }
 
-
 function App() {
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -61,18 +60,17 @@ function App() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
 
-
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [apiError, setApiError] = useState(null);
-  
+
   useEffect(() => {
     let isActive = true;
-  
+
     async function loadProducts() {
       try {
         const result = await loadCompleteCatalog();
-  
+
         if (isActive) {
           setProducts(result);
           setApiError(null);
@@ -87,14 +85,13 @@ function App() {
         }
       }
     }
-  
+
     loadProducts();
-  
+
     return () => {
       isActive = false;
     };
   }, []);
-  
 
   const {
     cartItems,
@@ -107,12 +104,12 @@ function App() {
 
   async function handleCatalogChanged() {
     const updatedProducts = await loadCompleteCatalog();
-  
+
     setProducts(updatedProducts);
     setApiError(null);
     setSelectedProduct(null);
     setCurrentPage(1);
-  }  
+  }
 
   function navigateToSection(sectionId) {
     setSelectedProduct(null);

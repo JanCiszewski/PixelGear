@@ -1,15 +1,24 @@
-import { useState } from "react";
 
-const categoryNames = {
+import { useState } from "react";
+import {
+  loginAdmin,
+  logoutAdmin,
+  createAdminProduct,
+  updateAdminProduct,
+  deleteAdminProduct,
+} from "../services/adminApi";
+
+const categories = {
   mouse: "Myszki",
   keyboard: "Klawiatury",
   headphones: "Słuchawki",
   monitor: "Monitory",
 };
 
-function newVariant() {
+function createEmptyVariant() {
   return {
-    _id: `demo-${crypto.randomUUID()}`,
+    localId: crypto.randomUUID(),
+    id: null,
     color: "black",
     price: "",
     stock: "",
@@ -17,53 +26,129 @@ function newVariant() {
   };
 }
 
-function newForm() {
+function createEmptyForm() {
   return {
     name: "",
     brand: "",
     description: "",
     category: "mouse",
-    variants: [newVariant()],
+    variants: [createEmptyVariant()],
   };
 }
 
-function AdminPanel({
-  onBack,
-  products,
-  onSaveProduct,
-  onDeleteProduct,
-  onResetChanges,
-  hasLocalChanges,
-}) {
+function AdminPanel({ onBack, products = [], onCatalogChanged }) {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+
   const [editingProduct, setEditingProduct] = useState(null);
   const [form, setForm] = useState(null);
 
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  function clearMessages() {
+    setError("");
+    setMessage("");
+  }
+
+  function handleError(cause) {
+    if (cause.status === 401 || cause.status === 403) {
+      setIsLoggedIn(false);
+      setPassword("");
+      setForm(null);
+      setEditingProduct(null);
+      setError("Brak autoryzacji. Zaloguj się ponownie.");
+      return;
+    }
+
+    setError(cause.message || "Wystąpił nieznany błąd.");
+  }
+
+  async function handleLogin(event) {
+    event.preventDefault();
+    clearMessages();
+
+    if (!username.trim() || !password) {
+      setError("Podaj login i hasło.");
+      return;
+    }
+
+    setIsBusy(true);
+
+    try {
+      const result = await loginAdmin(username.trim(), password);
+
+      if (result?.success === false) {
+        throw new Error(
+          result.message || "Nie udało się zalogować.",
+        );
+      }
+
+      setIsLoggedIn(true);
+      setPassword("");
+      setMessage("Zalogowano pomyślnie.");
+    } catch (cause) {
+      setError(cause.message || "Logowanie nie powiodło się.");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    clearMessages();
+    setIsBusy(true);
+
+    try {
+      await logoutAdmin();
+
+      setIsLoggedIn(false);
+      setForm(null);
+      setEditingProduct(null);
+      setPassword("");
+      setMessage("Wylogowano.");
+    } catch (cause) {
+      setError(
+        cause.message ||
+          "Nie udało się wylogować. Spróbuj ponownie.",
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
   function handleAdd() {
+    clearMessages();
     setEditingProduct(null);
-    setForm(newForm());
+    setForm(createEmptyForm());
   }
 
   function handleEdit(product) {
+    clearMessages();
     setEditingProduct(product);
+
     setForm({
       name: product.name ?? "",
       brand: product.brand ?? "",
       description: product.description ?? "",
       category: product.category ?? "mouse",
       variants:
-        Array.isArray(product.variants) && product.variants.length
+        Array.isArray(product.variants) &&
+        product.variants.length > 0
           ? product.variants.map((variant) => ({
-              ...variant,
-              _id: String(variant._id ?? `demo-${crypto.randomUUID()}`),
+              localId: crypto.randomUUID(),
+              id: variant._id ? String(variant._id) : null,
+              color: variant.color ?? "black",
               price: String(variant.price ?? ""),
               stock: String(variant.stock ?? ""),
+              image: variant.image ?? "/icons.svg",
             }))
-          : [newVariant()],
+          : [createEmptyVariant()],
     });
   }
 
-  function setField(event) {
+  function handleFieldChange(event) {
     const { name, value } = event.target;
 
     setForm((previous) => ({
@@ -72,127 +157,237 @@ function AdminPanel({
     }));
   }
 
-  function setVariant(index, field, value) {
+  function handleVariantChange(localId, name, value) {
     setForm((previous) => ({
       ...previous,
-      variants: previous.variants.map((variant, position) =>
-        position === index ? { ...variant, [field]: value } : variant,
+      variants: previous.variants.map((variant) =>
+        variant.localId === localId
+          ? { ...variant, [name]: value }
+          : variant,
       ),
     }));
   }
 
-  function handleSave(event) {
-    event.preventDefault();
-
-    if (!form) {
-      return;
-    }
-
-    const variants = form.variants.map((variant) => ({
-      ...variant,
-      price: Number(variant.price),
-      stock: Number(variant.stock),
-      image: variant.image?.trim() || "/icons.svg",
+  function handleAddVariant() {
+    setForm((previous) => ({
+      ...previous,
+      variants: [...previous.variants, createEmptyVariant()],
     }));
+  }
 
-    const invalid =
+  function handleRemoveVariant(localId) {
+    setForm((previous) => ({
+      ...previous,
+      variants: previous.variants.filter(
+        (variant) => variant.localId !== localId,
+      ),
+    }));
+  }
+
+  function validateForm() {
+    if (
       !form.name.trim() ||
       !form.brand.trim() ||
-      !form.description.trim() ||
-      !Object.hasOwn(categoryNames, form.category) ||
-      variants.length === 0 ||
-      form.variants.some(
-        (variant) =>
-          String(variant.price).trim() === "" ||
-          String(variant.stock).trim() === "",
-      ) ||
-      variants.some(
-        (variant) =>
-          !Number.isFinite(variant.price) ||
-          variant.price <= 0 ||
-          !Number.isInteger(variant.stock) ||
-          variant.stock < 0 ||
-          !["black", "white"].includes(variant.color),
-      );
+      !form.description.trim()
+    ) {
+      return "Uzupełnij nazwę, markę i opis produktu.";
+    }
 
-    if (invalid) {
-      window.alert("Uzupełnij poprawnie wszystkie pola produktu i wariantów.");
+    if (!Object.hasOwn(categories, form.category)) {
+      return "Wybierz prawidłową kategorię.";
+    }
+
+    if (form.variants.length === 0) {
+      return "Produkt musi mieć przynajmniej jeden wariant.";
+    }
+
+    for (const variant of form.variants) {
+      const price = Number(variant.price);
+      const stock = Number(variant.stock);
+
+      if (
+        String(variant.price).trim() === "" ||
+        !Number.isFinite(price) ||
+        price <= 0
+      ) {
+        return "Cena wariantu musi być większa od zera.";
+      }
+
+      if (
+        String(variant.stock).trim() === "" ||
+        !Number.isSafeInteger(stock) ||
+        stock < 0
+      ) {
+        return "Stan magazynowy musi być liczbą całkowitą od zera.";
+      }
+
+      if (!["black", "white"].includes(variant.color)) {
+        return "Wybierz prawidłowy kolor wariantu.";
+      }
+
+      if (!variant.image.trim()) {
+        return "Podaj ścieżkę zdjęcia wariantu.";
+      }
+    }
+
+    return null;
+  }
+
+  async function handleSave(event) {
+    event.preventDefault();
+    clearMessages();
+
+    const validationError = validateForm();
+
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
-    const duplicate = products.some(
-      (product) =>
-        product._id !== editingProduct?._id &&
-        product.name.trim().toLowerCase() === form.name.trim().toLowerCase(),
-    );
-
-    if (duplicate) {
-      window.alert("Produkt o takiej nazwie już istnieje.");
-      return;
-    }
-
-    onSaveProduct({
-      ...(editingProduct ?? {}),
+    const productData = {
       name: form.name.trim(),
       brand: form.brand.trim(),
       description: form.description.trim(),
       category: form.category,
-      variants,
-    });
+    };
 
-    setForm(null);
-    setEditingProduct(null);
-  }
+    const variants = form.variants.map((variant) => ({
+      color: variant.color,
+      price: Number(variant.price),
+      stock: Number(variant.stock),
+      image: variant.image.trim(),
+    }));
 
-  function handleDelete(product) {
-    const confirmed = window.confirm(
-      `Usunąć produkt „${product.name}” z katalogu demo?`,
-    );
+    setIsBusy(true);
 
-    if (!confirmed) {
-      return;
-    }
+    try {
+      if (editingProduct) {
+        const updateVariants = form.variants
+          .filter((variant) => variant.id)
+          .map((variant) => ({
+            id: variant.id,
+            color: variant.color,
+            price: Number(variant.price),
+            stock: Number(variant.stock),
+            image: variant.image.trim(),
+          }));
 
-    onDeleteProduct(product._id);
+        const newVariants = form.variants
+          .filter((variant) => !variant.id)
+          .map((variant) => ({
+            color: variant.color,
+            price: Number(variant.price),
+            stock: Number(variant.stock),
+            image: variant.image.trim(),
+          }));
 
-    if (editingProduct?._id === product._id) {
+        await updateAdminProduct(editingProduct._id, {
+          product: productData,
+          updateVariants,
+          newVariants,
+        });
+
+        setMessage("Produkt został zaktualizowany w bazie danych.");
+      } else {
+        await createAdminProduct({
+          ...productData,
+          variants,
+        });
+
+        setMessage("Produkt został dodany do bazy danych.");
+      }
+
       setForm(null);
       setEditingProduct(null);
+
+      if (onCatalogChanged) {
+        await onCatalogChanged();
+      }
+    } catch (cause) {
+      handleError(cause);
+    } finally {
+      setIsBusy(false);
     }
   }
 
-  function handleReset() {
+  async function handleDelete(product) {
     const confirmed = window.confirm(
-      "Cofnąć wszystkie lokalne zmiany w katalogu demo?",
+      `Czy na pewno chcesz usunąć produkt „${product.name}” z bazy danych?`,
     );
 
     if (!confirmed) {
       return;
     }
 
-    onResetChanges();
-    setForm(null);
-    setEditingProduct(null);
+    clearMessages();
+    setIsBusy(true);
+
+    try {
+      await deleteAdminProduct(product._id);
+
+      setMessage("Produkt został usunięty z bazy danych.");
+
+      if (editingProduct?._id === product._id) {
+        setEditingProduct(null);
+        setForm(null);
+      }
+
+      if (onCatalogChanged) {
+        await onCatalogChanged();
+      }
+    } catch (cause) {
+      handleError(cause);
+    } finally {
+      setIsBusy(false);
+    }
   }
 
   return (
     <section className="admin-panel">
-      <button type="button" className="admin-back" onClick={onBack}>
+      <button
+        type="button"
+        className="admin-back"
+        onClick={onBack}
+      >
         ← Powrót do sklepu
       </button>
 
       {!isLoggedIn ? (
         <div className="admin-login">
-          <h1>Panel administratora</h1>
+          <h1>PixelGear Admin</h1>
+          <p>Zaloguj się, aby zarządzać produktami.</p>
 
-          <p>
-            Wersja demonstracyjna. Nie jest to prawdziwe logowanie ani
-            zabezpieczenie API.
-          </p>
+          <form onSubmit={handleLogin}>
+            <label htmlFor="admin-username">Login</label>
+            <input
+              id="admin-username"
+              type="text"
+              autoComplete="username"
+              value={username}
+              onChange={(event) =>
+                setUsername(event.target.value)
+              }
+              disabled={isBusy}
+              required
+            />
 
-          <button type="button" onClick={() => setIsLoggedIn(true)}>
-            Otwórz panel demonstracyjny
-          </button>
+            <label htmlFor="admin-password">Hasło</label>
+            <input
+              id="admin-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) =>
+                setPassword(event.target.value)
+              }
+              disabled={isBusy}
+              required
+            />
+
+            <button type="submit" disabled={isBusy}>
+              {isBusy ? "Logowanie..." : "Zaloguj się"}
+            </button>
+          </form>
         </div>
       ) : (
         <div className="admin-content">
@@ -201,38 +396,23 @@ function AdminPanel({
 
             <button
               type="button"
-              onClick={() => {
-                setIsLoggedIn(false);
-                setForm(null);
-              }}
+              onClick={handleLogout}
+              disabled={isBusy}
             >
-              Zamknij panel
+              Wyloguj
             </button>
           </div>
-
-          <p className="admin-notice" role="status">
-            Tryb demonstracyjny: zmiany są widoczne w sklepie i zapisywane tylko
-            w tej przeglądarce. Nie zmieniają danych w MongoDB.
-          </p>
 
           <div className="admin-toolbar">
             <h2>Produkty ({products.length})</h2>
 
-            <div className="admin-actions">
-              <button type="button" onClick={handleAdd}>
-                + Dodaj produkt
-              </button>
-
-              {hasLocalChanges && (
-                <button
-                  type="button"
-                  className="admin-secondary"
-                  onClick={handleReset}
-                >
-                  Przywróć dane z API
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={handleAdd}
+              disabled={isBusy}
+            >
+              + Dodaj produkt
+            </button>
           </div>
 
           <div className="admin-table-wrapper">
@@ -242,123 +422,105 @@ function AdminPanel({
                   <th>Produkt</th>
                   <th>Kategoria</th>
                   <th>Warianty</th>
-                  <th>Cena od</th>
-                  <th>Stan</th>
                   <th>Akcje</th>
                 </tr>
               </thead>
 
               <tbody>
-                {products.map((product) => {
-                  const variants = product.variants ?? [];
+                {products.map((product) => (
+                  <tr key={product._id}>
+                    <td>
+                      <strong>{product.name}</strong>
+                      <small>{product.brand}</small>
+                    </td>
 
-                  const prices = variants.map((variant) =>
-                    Number(variant.price),
-                  );
+                    <td>
+                      {categories[product.category] ??
+                        product.category}
+                    </td>
 
-                  const validPrices = prices.filter(Number.isFinite);
+                    <td>{product.variants?.length ?? 0}</td>
 
-                  const stock = variants.reduce(
-                    (sum, item) => sum + (Number(item.stock) || 0),
-                    0,
-                  );
+                    <td>
+                      <div className="admin-actions">
+                        <button
+                          type="button"
+                          onClick={() => handleEdit(product)}
+                          disabled={isBusy}
+                        >
+                          Edytuj
+                        </button>
 
-                  return (
-                    <tr key={product._id}>
-                      <td>
-                        <strong>{product.name}</strong>
-                        <small>{product.brand}</small>
-                      </td>
-
-                      <td>
-                        {categoryNames[product.category] ?? product.category}
-                      </td>
-
-                      <td>{variants.length}</td>
-
-                      <td>
-                        {validPrices.length
-                          ? `${Math.min(...validPrices).toFixed(2)} zł`
-                          : "—"}
-                      </td>
-
-                      <td>{stock}</td>
-
-                      <td>
-                        <div className="admin-actions">
-                          <button
-                            type="button"
-                            onClick={() => handleEdit(product)}
-                          >
-                            Edytuj
-                          </button>
-
-                          <button
-                            type="button"
-                            className="admin-danger"
-                            onClick={() => handleDelete(product)}
-                          >
-                            Usuń
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        <button
+                          type="button"
+                          className="admin-danger"
+                          onClick={() => handleDelete(product)}
+                          disabled={isBusy}
+                        >
+                          Usuń
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
 
             {products.length === 0 && (
-              <p className="admin-empty">Brak produktów.</p>
+              <p className="admin-empty">
+                Brak produktów w katalogu.
+              </p>
             )}
           </div>
 
           {form && (
             <form className="admin-form" onSubmit={handleSave}>
-              <h2>{editingProduct ? "Edytuj produkt" : "Dodaj produkt"}</h2>
+              <h2>
+                {editingProduct
+                  ? "Edytuj produkt"
+                  : "Dodaj produkt"}
+              </h2>
 
               <label htmlFor="admin-name">Nazwa produktu</label>
-
               <input
                 id="admin-name"
                 name="name"
                 value={form.name}
-                onChange={setField}
+                onChange={handleFieldChange}
                 required
-                maxLength={120}
+                disabled={isBusy}
               />
 
               <label htmlFor="admin-brand">Marka</label>
-
               <input
                 id="admin-brand"
                 name="brand"
                 value={form.brand}
-                onChange={setField}
+                onChange={handleFieldChange}
                 required
-                maxLength={100}
+                disabled={isBusy}
               />
 
               <label htmlFor="admin-description">Opis</label>
-
               <textarea
                 id="admin-description"
                 name="description"
-                value={form.description}
-                onChange={setField}
-                required
                 rows={3}
+                value={form.description}
+                onChange={handleFieldChange}
+                required
+                disabled={isBusy}
               />
 
               <label htmlFor="admin-category">Kategoria</label>
-
               <select
                 id="admin-category"
                 name="category"
                 value={form.category}
-                onChange={setField}
+                onChange={handleFieldChange}
+                disabled={isBusy}
               >
-                {Object.entries(categoryNames).map(([id, name]) => (
+                {Object.entries(categories).map(([id, name]) => (
                   <option value={id} key={id}>
                     {name}
                   </option>
@@ -371,100 +533,122 @@ function AdminPanel({
                 <button
                   type="button"
                   className="admin-secondary"
-                  onClick={() =>
-                    setForm((previous) => ({
-                      ...previous,
-                      variants: [...previous.variants, newVariant()],
-                    }))
-                  }
+                  onClick={handleAddVariant}
+                  disabled={isBusy}
                 >
                   + Dodaj wariant
                 </button>
               </div>
 
               {form.variants.map((variant, index) => (
-                <fieldset className="admin-variant" key={variant._id}>
+                <fieldset
+                  className="admin-variant"
+                  key={variant.localId}
+                  disabled={isBusy}
+                >
                   <legend>Wariant {index + 1}</legend>
 
-                  <label htmlFor={`variant-color-${variant._id}`}>Kolor</label>
-
+                  <label htmlFor={`color-${variant.localId}`}>
+                    Kolor
+                  </label>
                   <select
-                    id={`variant-color-${variant._id}`}
+                    id={`color-${variant.localId}`}
                     value={variant.color}
                     onChange={(event) =>
-                      setVariant(index, "color", event.target.value)
+                      handleVariantChange(
+                        variant.localId,
+                        "color",
+                        event.target.value,
+                      )
                     }
                   >
                     <option value="black">Czarny</option>
                     <option value="white">Biały</option>
                   </select>
 
-                  <label htmlFor={`variant-price-${variant._id}`}>
+                  <label htmlFor={`price-${variant.localId}`}>
                     Cena (zł)
                   </label>
-
                   <input
-                    id={`variant-price-${variant._id}`}
+                    id={`price-${variant.localId}`}
                     type="number"
                     min="0.01"
                     step="0.01"
                     value={variant.price}
                     onChange={(event) =>
-                      setVariant(index, "price", event.target.value)
+                      handleVariantChange(
+                        variant.localId,
+                        "price",
+                        event.target.value,
+                      )
                     }
                     required
                   />
 
-                  <label htmlFor={`variant-stock-${variant._id}`}>
+                  <label htmlFor={`stock-${variant.localId}`}>
                     Stan magazynowy
                   </label>
-
                   <input
-                    id={`variant-stock-${variant._id}`}
+                    id={`stock-${variant.localId}`}
                     type="number"
                     min="0"
                     step="1"
                     value={variant.stock}
                     onChange={(event) =>
-                      setVariant(index, "stock", event.target.value)
+                      handleVariantChange(
+                        variant.localId,
+                        "stock",
+                        event.target.value,
+                      )
                     }
                     required
                   />
 
-                  <label htmlFor={`variant-image-${variant._id}`}>
-                    Ścieżka zdjęcia (opcjonalna)
+                  <label htmlFor={`image-${variant.localId}`}>
+                    Ścieżka zdjęcia
                   </label>
-
                   <input
-                    id={`variant-image-${variant._id}`}
-                    value={variant.image ?? ""}
+                    id={`image-${variant.localId}`}
+                    value={variant.image}
                     onChange={(event) =>
-                      setVariant(index, "image", event.target.value)
+                      handleVariantChange(
+                        variant.localId,
+                        "image",
+                        event.target.value,
+                      )
                     }
-                    placeholder="/images/produkt.png"
+                    required
                   />
 
-                  <button
-                    type="button"
-                    className="admin-danger"
-                    disabled={form.variants.length === 1}
-                    onClick={() =>
-                      setForm((previous) => ({
-                        ...previous,
-                        variants: previous.variants.filter(
-                          (_, position) => position !== index,
-                        ),
-                      }))
-                    }
-                  >
-                    Usuń wariant
-                  </button>
+                  {!variant.id && form.variants.length > 1 && (
+                    <button
+                      type="button"
+                      className="admin-danger"
+                      onClick={() =>
+                        handleRemoveVariant(variant.localId)
+                      }
+                    >
+                      Usuń nowy wariant
+                    </button>
+                  )}
                 </fieldset>
               ))}
 
+              {editingProduct && (
+                <p>
+                  Usuwanie istniejących wariantów będzie
+                  dostępne po dodaniu odpowiedniej funkcji
+                  w backendzie.
+                </p>
+              )}
+
               <div className="admin-form-actions">
-                <button type="submit">
-                  {editingProduct ? "Zapisz zmiany" : "Dodaj produkt"}
+                <button type="submit" disabled={isBusy}>
+                  {isBusy
+                    ? "Zapisywanie..."
+                    : editingProduct
+                      ? "Zapisz zmiany"
+                      : "Dodaj produkt"}
                 </button>
 
                 <button
@@ -473,7 +657,9 @@ function AdminPanel({
                   onClick={() => {
                     setForm(null);
                     setEditingProduct(null);
+                    clearMessages();
                   }}
+                  disabled={isBusy}
                 >
                   Anuluj
                 </button>
@@ -481,6 +667,18 @@ function AdminPanel({
             </form>
           )}
         </div>
+      )}
+
+      {error && (
+        <p className="api-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {message && (
+        <p className="admin-notice" role="status">
+          {message}
+        </p>
       )}
     </section>
   );

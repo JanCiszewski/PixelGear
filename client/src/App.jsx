@@ -1,13 +1,57 @@
 import "./App.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ProductCard from "./components/ProductCard";
 import ProductDetails from "./components/ProductDetails";
 import Cart from "./components/Cart";
 import AdminPanel from "./components/AdminPanel";
 import { useCart } from "./hooks/useCart";
-import { useDemoCatalog } from "./hooks/useDemoCatalog";
+import { getProducts, getProductBySlug } from "./services/productsApi";
+import { normalizeProduct } from "./services/productAdapter";
 
 const PRODUCTS_PER_PAGE = 12;
+
+async function loadCompleteCatalog() {
+  const firstPage = await getProducts(1, "all");
+
+  const totalPages = Math.max(1, Number(firstPage.totalPages) || 1);
+
+  if (totalPages > 50) {
+    throw new Error("Katalog przekracza limit wersji demonstracyjnej.");
+  }
+
+  const allProducts = Array.isArray(firstPage.products)
+    ? [...firstPage.products]
+    : [];
+
+  for (let page = 2; page <= totalPages; page += 1) {
+    const result = await getProducts(page, "all");
+
+    if (Array.isArray(result.products)) {
+      allProducts.push(...result.products);
+    }
+  }
+
+  return Promise.all(
+    allProducts.map(async (product) => {
+      if (!product.slug) {
+        return normalizeProduct(product, product.variants);
+      }
+
+      try {
+        const details = await getProductBySlug(product.slug);
+
+        return normalizeProduct(
+          details.product ?? product,
+          details.variants ?? product.variants,
+        );
+      } catch (error) {
+        console.error("Błąd pobierania wariantów:", product.name, error);
+        return normalizeProduct(product, product.variants);
+      }
+    }),
+  );
+}
+
 
 function App() {
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -17,15 +61,40 @@ function App() {
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
 
-  const {
-    products,
-    saveProduct,
-    deleteProduct,
-    resetChanges,
-    hasLocalChanges,
-    isLoading,
-    error: apiError,
-  } = useDemoCatalog();
+
+  const [products, setProducts] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [apiError, setApiError] = useState(null);
+  
+  useEffect(() => {
+    let isActive = true;
+  
+    async function loadProducts() {
+      try {
+        const result = await loadCompleteCatalog();
+  
+        if (isActive) {
+          setProducts(result);
+          setApiError(null);
+        }
+      } catch (error) {
+        if (isActive) {
+          setApiError(error.message);
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
+    }
+  
+    loadProducts();
+  
+    return () => {
+      isActive = false;
+    };
+  }, []);
+  
 
   const {
     cartItems,
@@ -36,17 +105,14 @@ function App() {
     changeQuantity,
   } = useCart(!isLoading && !apiError ? products : null);
 
-  function handleSaveProduct(product) {
-    saveProduct(product);
+  async function handleCatalogChanged() {
+    const updatedProducts = await loadCompleteCatalog();
+  
+    setProducts(updatedProducts);
+    setApiError(null);
+    setSelectedProduct(null);
     setCurrentPage(1);
-    setSelectedCategory("all");
-    setSearchTerm("");
-  }
-
-  function handleDeleteProduct(id) {
-    deleteProduct(id);
-    setCurrentPage(1);
-  }
+  }  
 
   function navigateToSection(sectionId) {
     setSelectedProduct(null);
@@ -160,10 +226,7 @@ function App() {
           <AdminPanel
             onBack={() => setIsAdminOpen(false)}
             products={products}
-            onSaveProduct={handleSaveProduct}
-            onDeleteProduct={handleDeleteProduct}
-            onResetChanges={resetChanges}
-            hasLocalChanges={hasLocalChanges}
+            onCatalogChanged={handleCatalogChanged}
           />
         ) : isCartOpen ? (
           <Cart
@@ -209,15 +272,7 @@ function App() {
 
               {apiError && (
                 <p role="alert" className="api-error">
-                  Nie udało się pobrać katalogu z API: {apiError}. Lokalne
-                  produkty demonstracyjne pozostają dostępne.
-                </p>
-              )}
-
-              {hasLocalChanges && (
-                <p role="status" className="catalog-demo-notice">
-                  Katalog demonstracyjny: zmiany z panelu administratora są
-                  widoczne tylko w tej przeglądarce, nie w bazie MongoDB.
+                  Nie udało się pobrać produktów: {apiError}
                 </p>
               )}
 

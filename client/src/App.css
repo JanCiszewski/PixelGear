@@ -980,3 +980,41 @@ main {
     padding: 18px 20px;
   }
 }
+
+
+/* Formularz logowania administratora */
+
+.admin-login form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 25px;
+}
+
+.admin-login label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #e5e5f0;
+}
+
+.admin-login input {
+  width: 100%;
+  padding: 14px 16px;
+  background: #242431;
+  border: 1px solid #525268;
+  border-radius: 9px;
+  color: #ffffff;
+  font: inherit;
+}
+
+.admin-login input:focus {
+  outline: 2px solid #a855f7;
+  outline-offset: 1px;
+}
+
+.admin-login form button {
+  width: 100%;
+  margin-top: 12px;
+  padding: 14px;
+  font-weight: 700;
+}

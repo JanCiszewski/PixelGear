@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const CART_STORAGE_KEY = "pixelgear-cart";
 
@@ -49,7 +49,7 @@ function getInitialCart() {
   }
 }
 
-export function useCart() {
+export function useCart(catalog = null) {
   const [cartItems, setCartItems] = useState(getInitialCart);
 
   useEffect(() => {
@@ -59,6 +59,50 @@ export function useCart() {
       console.error("Nie udało się zapisać koszyka:", error);
     }
   }, [cartItems]);
+
+  const visibleCart = useMemo(() => {
+    if (!Array.isArray(catalog)) {
+      return cartItems;
+    }
+
+    const productsById = new Map(
+      catalog.map((product) => [String(product._id), product]),
+    );
+
+    return cartItems.flatMap((item) => {
+      const product = productsById.get(item.productId);
+
+      if (!product) {
+        return [];
+      }
+
+      const variant = product.variants?.find(
+        (entry) => String(entry._id ?? "default") === item.variantId,
+      );
+
+      if (!variant) {
+        return [];
+      }
+
+      const price = Number(variant.price);
+      const stock = Number(variant.stock);
+
+      if (!Number.isFinite(price) || !Number.isInteger(stock) || stock < 1) {
+        return [];
+      }
+
+      return [
+        {
+          ...item,
+          name: product.name,
+          price,
+          color: variant.color ?? null,
+          stock,
+          quantity: Math.min(item.quantity, stock),
+        },
+      ];
+    });
+  }, [cartItems, catalog]);
 
   function addToCart(product, variant) {
     if (!product?._id || !variant) {
@@ -157,15 +201,18 @@ export function useCart() {
     });
   }
 
-  const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0);
+  const cartCount = visibleCart.reduce(
+    (total, item) => total + item.quantity,
+    0,
+  );
 
-  const cartTotal = cartItems.reduce(
+  const cartTotal = visibleCart.reduce(
     (total, item) => total + item.price * item.quantity,
     0,
   );
 
   return {
-    cartItems,
+    cartItems: visibleCart,
     cartCount,
     cartTotal,
     addToCart,

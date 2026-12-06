@@ -49,7 +49,7 @@ export async function loginAdmin(username, password) {
   return adminRequest(`${ADMIN_URL}/login`, {
     method: "POST",
     body: JSON.stringify({
-      username,
+      login: username,
       password,
     }),
   });
